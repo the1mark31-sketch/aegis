@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build installable debug APK
+    name: Build installable signed APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -33,13 +33,32 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
-      - name: Build debug APK
+      - name: Unlock Aegis signing stamp
+        env:
+          STAMP_PASSPHRASE: ${{ secrets.AEGIS_STAMP_PASSPHRASE }}
+        run: |
+          if [ ! -f .github/aegis-stamp.enc ]; then
+            echo "No locked stamp yet. Run the Create Aegis signing stamp workflow first."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 \
+            -in .github/aegis-stamp.enc \
+            -out "$RUNNER_TEMP/aegis-stamp.keystore" \
+            -pass env:STAMP_PASSPHRASE
+      - name: Build signed release APK
         working-directory: android
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --max-workers=2
+        env:
+          STAMP_PASSPHRASE: ${{ secrets.AEGIS_STAMP_PASSPHRASE }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace --max-workers=2 \
+            -Phorus.releaseStoreFile="$RUNNER_TEMP/aegis-stamp.keystore" \
+            -Phorus.releaseStorePassword="$STAMP_PASSPHRASE" \
+            -Phorus.releaseKeyAlias=aegis \
+            -Phorus.releaseKeyPassword="$STAMP_PASSPHRASE"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: aegis-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: aegis-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
